@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no">
+    <title>Unity WebGL Player | gorilla tag web</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #231F20;
+        }
+        #unity-container {
+            width: 100%;
+            height: 100%;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+        /* La pantalla de carga es la del propio juego: logo + barra + porcentaje */
+        #unity-loading-bar { display: block; }
+        #unity-status {
+            margin-top: 14px;
+            width: 154px;
+            text-align: center;
+            color: #ddd;
+            font: 13px/1.3 arial, sans-serif;
+        }
+    </style>
+  </head>
+  <body>
+    <div id="unity-container" class="unity-desktop">
+      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+      <div id="unity-loading-bar">
+        <div id="unity-logo"></div>
+        <div id="unity-progress-bar-empty">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+        <div id="unity-status">0%</div>
+      </div>
+    </div>
+    <script src="Build/gtagwebR2.loader.js"></script>
+    <script>
+        // Todo se descarga de ESTE mismo sitio (carpeta Build/), nada de GitHub.
+        // Las 8 partes de datos + framework + wasm bajan en paralelo y una sola barra
+        // muestra el progreso real. Quedan guardados en cache para la proxima visita.
+        var BUILD = "Build/";
+        var DATA_PARTS = 8;
+        var CACHE_NAME = "gtag-local-v1";
+        var FILES = {
+            data:      { name: "gtagwebR2.data.unityweb",          size: 155816444 },
+            framework: { name: "gtagwebR2.framework.js.unityweb",  size: 87295 },
+            wasm:      { name: "gtagwebR2.wasm.unityweb",          size: 10795894 }
+        };
+        var TOTAL = FILES.data.size + FILES.framework.size + FILES.wasm.size;
+        var loaded = 0;
+        var unityP = 0;
+
+        var progressBarFull = document.querySelector("#unity-progress-bar-full");
+        var statusEl = document.querySelector("#unity-status");
+        var loadingBar = document.querySelector("#unity-loading-bar");
+        var canvas = document.querySelector("#unity-canvas");
+        var container = document.querySelector("#unity-container");
+
+        function render() {
+            // descarga = 0..90%, inicializacion de Unity = hasta 100%
+            var p = Math.max(0.9 * Math.min(loaded / TOTAL, 1), unityP);
+            progressBarFull.style.width = (100 * p) + "%";
+            statusEl.textContent = (loaded < TOTAL)
+                ? Math.floor(p * 100) + "% · " + (loaded / 1048576).toFixed(0) + " / " + (TOTAL / 1048576).toFixed(0) + " MB"
+                : Math.floor(p * 100) + "%";
+        }
+
+        function openCache() {
+            return (window.caches ? caches.open(CACHE_NAME) : Promise.reject()).catch(function () { return null; });
+        }
+
+        async function getFile(url, cache) {
+            var resp = cache ? await cache.match(url) : null;
+            for (var attempt = 0; !resp; attempt++) {
+                try {
+                    var r = await fetch(url);
+                    if (!r.ok) throw new Error(url + " -> HTTP " + r.status);
+                    if (cache) cache.put(url, r.clone()).catch(function () {});
+                    resp = r;
+                } catch (e) {
+                    if (attempt >= 2) throw e;
+                }
+            }
+            var reader = resp.body.getReader();
+            var chunks = [];
+            for (;;) {
+                var s = await reader.read();
+                if (s.done) break;
+                chunks.push(s.value);
+                loaded += s.value.length;
+                render();
+            }
+            return chunks;
+        }
+
+        async function loadBlob(key, cache) {
+            var f = FILES[key];
+            var urls = [];
+            if (key === "data") {
+                for (var i = 1; i <= DATA_PARTS; i++) urls.push(BUILD + f.name + ".part" + i);
+            } else {
+                urls.push(BUILD + f.name);
+            }
+            var parts = await Promise.all(urls.map(function (u) { return getFile(u, cache); }));
+            return new Blob(parts.reduce(function (a, b) { return a.concat(b); }, []), { type: "application/octet-stream" });
+        }
+
+        (async function () {
+            var cache = await openCache();
+            // Los 3 archivos empiezan a bajar YA, todos a la vez
+            var jobs = {
+                data: loadBlob("data", cache),
+                framework: loadBlob("framework", cache),
+                wasm: loadBlob("wasm", cache)
+            };
+            var byUrl = {};
+            byUrl[BUILD + FILES.data.name] = jobs.data;
+            byUrl[BUILD + FILES.framework.name] = jobs.framework;
+            byUrl[BUILD + FILES.wasm.name] = jobs.wasm;
+
+            // El loader de Unity pide estas URLs con fetch(); se las servimos desde nuestra descarga.
+            var origFetch = window.fetch.bind(window);
+            window.fetch = async function (input, init) {
+                var url = typeof input === "string" ? input : input.url;
+                var rel = url.replace(/^.*?(Build\/)/, "$1");
+                if (byUrl[rel]) {
+                    var blob = await byUrl[rel];
+                    return new Response(blob, { headers: { "Content-Length": String(blob.size) } });
+                }
+                return origFetch(input, init);
+            };
+
+            var config = {
+                dataUrl: BUILD + FILES.data.name,
+                frameworkUrl: BUILD + FILES.framework.name,
+                codeUrl: BUILD + FILES.wasm.name,
+                streamingAssetsUrl: "StreamingAssets",
+                companyName: "boolonx",
+                productName: "gorilla tag web",
+                productVersion: "1.0"
+            };
+
+            if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+                container.className = "unity-mobile";
+                config.devicePixelRatio = 1;
+            } else {
+                var resizeCanvas = function () {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    canvas.style.width = window.innerWidth + "px";
+                    canvas.style.height = window.innerHeight + "px";
+                };
+                resizeCanvas();
+                window.addEventListener("resize", resizeCanvas);
+            }
+
+            createUnityInstance(canvas, config, function (progress) {
+                unityP = progress;
+                render();
+            }).then(function () {
+                loadingBar.style.display = "none";
+                canvas.style.display = "block";
+                window.fetch = origFetch;
+            }).catch(function (message) {
+                alert(message);
+            });
+        })();
+    </script>
+  </body>
+</html>
