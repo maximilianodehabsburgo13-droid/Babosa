@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en-us">
   <head>
@@ -60,6 +61,7 @@
         var TOTAL = FILES.data.size + FILES.framework.size + FILES.wasm.size;
         var loaded = 0;
         var unityP = 0;
+        var realFetch = window.fetch.bind(window); // el interceptor de abajo NO debe usarse para nuestras propias descargas
 
         var progressBarFull = document.querySelector("#unity-progress-bar-full");
         var statusEl = document.querySelector("#unity-status");
@@ -84,7 +86,7 @@
             var resp = cache ? await cache.match(url) : null;
             for (var attempt = 0; !resp; attempt++) {
                 try {
-                    var r = await fetch(url);
+                    var r = await realFetch(url);
                     if (!r.ok) throw new Error(url + " -> HTTP " + r.status);
                     if (cache) cache.put(url, r.clone()).catch(function () {});
                     resp = r;
@@ -130,7 +132,7 @@
             byUrl[BUILD + FILES.wasm.name] = jobs.wasm;
 
             // El loader de Unity pide estas URLs con fetch(); se las servimos desde nuestra descarga.
-            var origFetch = window.fetch.bind(window);
+            var origFetch = realFetch;
             window.fetch = async function (input, init) {
                 var url = typeof input === "string" ? input : input.url;
                 var rel = url.replace(/^.*?(Build\/)/, "$1");
