@@ -4,7 +4,9 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <title>Unity WebGL Player | gorilla tag web</title>
     <link rel="shortcut icon" href="TemplateData/favicon.ico">
     <link rel="stylesheet" href="TemplateData/style.css">
@@ -32,6 +34,62 @@
             color: #ddd;
             font: 13px/1.3 arial, sans-serif;
         }
+
+        /* ---------- Touch controls (only switched on for touch devices) ---------- */
+        #touch-ui {
+            display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+            z-index: 20; pointer-events: none;
+            -webkit-user-select: none; user-select: none;
+            -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+            font: bold 13px arial, sans-serif; color: #fff;
+        }
+        #touch-ui.on { display: block; }
+        #touch-ui, #touch-ui * { box-sizing: border-box; touch-action: none; }
+        .tz { position: absolute; top: 0; bottom: 0; pointer-events: auto; }
+        #tz-move { left: 0; width: 45%; }
+        #tz-look { right: 0; width: 55%; }
+
+        #stick-base {
+            position: absolute; width: 130px; height: 130px; margin: -65px 0 0 -65px;
+            border-radius: 50%; border: 2px solid rgba(255,255,255,.5);
+            background: rgba(255,255,255,.12); opacity: .35; pointer-events: none;
+        }
+        #stick-base.active { opacity: .85; }
+        #stick-knob {
+            position: absolute; left: 37px; top: 37px; width: 56px; height: 56px;
+            border-radius: 50%; background: rgba(255,255,255,.55);
+        }
+
+        .tbtn {
+            position: absolute; pointer-events: auto; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            border: 2px solid rgba(255,255,255,.55); background: rgba(255,255,255,.16);
+            text-shadow: 0 1px 2px rgba(0,0,0,.6);
+        }
+        .tbtn.active { background: rgba(255,255,255,.5); }
+        .tbtn.small { width: 44px; height: 44px; font-size: 12px; background: rgba(0,0,0,.35); }
+        #btn-jump { width: 84px; height: 84px; right: max(28px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); font-size: 15px; }
+        #btn-run  { width: 68px; height: 68px; right: calc(max(28px, env(safe-area-inset-right)) + 100px); bottom: max(48px, env(safe-area-inset-bottom)); }
+        #btn-esc  { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); }
+        #btn-fs   { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+        #btn-gear { top: max(12px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 54px); font-size: 20px; }
+
+        #tsettings {
+            display: none; position: absolute; pointer-events: auto; width: 230px;
+            top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+            right: max(12px, env(safe-area-inset-right));
+            padding: 12px; border-radius: 10px; background: rgba(0,0,0,.75);
+        }
+        #tsettings.open { display: block; }
+        #tsettings, #tsettings * { touch-action: manipulation; }
+        #tsettings input { width: 100%; margin-top: 10px; }
+
+        #rotate-hint {
+            display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30;
+            align-items: center; justify-content: center; text-align: center; padding: 24px;
+            background: rgba(0,0,0,.88); color: #fff; font: 18px/1.4 arial, sans-serif;
+        }
+        @media (orientation: portrait) { body.touch-mode #rotate-hint { display: flex; } }
     </style>
   </head>
   <body>
@@ -45,6 +103,19 @@
         <div id="unity-status">0%</div>
       </div>
     </div>
+    <div id="touch-ui">
+      <div class="tz" id="tz-move"><div id="stick-base"><div id="stick-knob"></div></div></div>
+      <div class="tz" id="tz-look"></div>
+      <div class="tbtn" id="btn-jump">JUMP</div>
+      <div class="tbtn" id="btn-run">RUN</div>
+      <div class="tbtn small" id="btn-esc">ESC</div>
+      <div class="tbtn small" id="btn-gear">&#9881;</div>
+      <div class="tbtn small" id="btn-fs">&#9974;</div>
+      <div id="tsettings">
+        <label>Look sensitivity<input type="range" id="sens" min="0.5" max="4" step="0.1" value="1.5"></label>
+      </div>
+    </div>
+    <div id="rotate-hint">Rotate your device to landscape to play</div>
     <script src="Build/gtagwebR2.loader.js"></script>
     <script>
         // Todo se descarga de ESTE mismo sitio (carpeta Build/), nada de GitHub.
@@ -68,6 +139,176 @@
         var loadingBar = document.querySelector("#unity-loading-bar");
         var canvas = document.querySelector("#unity-canvas");
         var container = document.querySelector("#unity-container");
+
+        // ---------- Touch controls ----------
+        // The game reads keyboard (WASD / Shift / Space / Esc) and mouse (look + click).
+        // On touch devices we turn finger input into those same DOM events on the canvas.
+        var touchMode = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+            (navigator.maxTouchPoints > 0 && window.matchMedia("(pointer: coarse)").matches);
+        if (touchMode) document.body.classList.add("touch-mode");
+
+        function initTouchControls() {
+            var ui = document.getElementById("touch-ui");
+            var base = document.getElementById("stick-base");
+            var knob = document.getElementById("stick-knob");
+            var zMove = document.getElementById("tz-move");
+            var zLook = document.getElementById("tz-look");
+            var sensEl = document.getElementById("sens");
+            var STICK_R = 65, DEAD = 0.3;
+            var sens = 1.5;
+            try { var s = parseFloat(localStorage.getItem("gtag-look-sens")); if (s >= 0.5 && s <= 4) sens = s; } catch (e) {}
+            sensEl.value = sens;
+            sensEl.addEventListener("input", function () {
+                sens = parseFloat(sensEl.value);
+                try { localStorage.setItem("gtag-look-sens", sens); } catch (e) {}
+            });
+
+            var KEYS = {
+                w: ["KeyW", "w", 87], a: ["KeyA", "a", 65], s: ["KeyS", "s", 83], d: ["KeyD", "d", 68],
+                jump: ["Space", " ", 32], run: ["ShiftLeft", "Shift", 16], esc: ["Escape", "Escape", 27]
+            };
+            var held = {};
+
+            function fireKey(type, k) {
+                var e = new KeyboardEvent(type, { bubbles: true, cancelable: true, code: k[0], key: k[1], keyCode: k[2], which: k[2] });
+                try {
+                    Object.defineProperty(e, "keyCode", { get: function () { return k[2]; } });
+                    Object.defineProperty(e, "which", { get: function () { return k[2]; } });
+                } catch (err) {}
+                canvas.dispatchEvent(e);
+            }
+            function setKey(name, down) {
+                if (!!held[name] === down) return;
+                held[name] = down;
+                fireKey(down ? "keydown" : "keyup", KEYS[name]);
+            }
+            function tapKey(name) { fireKey("keydown", KEYS[name]); fireKey("keyup", KEYS[name]); }
+
+            function fireMouse(type, x, y, dx, dy, button, buttons) {
+                var e = new MouseEvent(type, {
+                    bubbles: true, cancelable: true, view: window, clientX: x, clientY: y,
+                    screenX: x, screenY: y, button: button || 0, buttons: buttons || 0
+                });
+                try {
+                    Object.defineProperty(e, "movementX", { get: function () { return dx || 0; } });
+                    Object.defineProperty(e, "movementY", { get: function () { return dy || 0; } });
+                } catch (err) {}
+                canvas.dispatchEvent(e);
+            }
+
+            // ----- Movement stick (left side, appears where the thumb lands) -----
+            var stickId = null, ox = 0, oy = 0;
+            function idleStick() {
+                base.style.left = "95px";
+                base.style.top = (window.innerHeight - 95) + "px";
+                knob.style.transform = "translate(0,0)";
+                base.classList.remove("active");
+            }
+            function releaseStick() {
+                stickId = null;
+                ["w", "a", "s", "d"].forEach(function (k) { setKey(k, false); });
+                idleStick();
+            }
+            idleStick();
+            window.addEventListener("resize", function () { if (stickId === null) idleStick(); });
+            zMove.addEventListener("pointerdown", function (e) {
+                if (stickId !== null) return;
+                stickId = e.pointerId; ox = e.clientX; oy = e.clientY;
+                zMove.setPointerCapture(e.pointerId);
+                base.style.left = ox + "px"; base.style.top = oy + "px";
+                base.classList.add("active");
+                e.preventDefault();
+            });
+            zMove.addEventListener("pointermove", function (e) {
+                if (e.pointerId !== stickId) return;
+                var dx = e.clientX - ox, dy = e.clientY - oy;
+                var len = Math.sqrt(dx * dx + dy * dy);
+                if (len > STICK_R) { dx *= STICK_R / len; dy *= STICK_R / len; }
+                knob.style.transform = "translate(" + dx + "px," + dy + "px)";
+                var nx = dx / STICK_R, ny = dy / STICK_R;
+                setKey("d", nx > DEAD); setKey("a", nx < -DEAD);
+                setKey("s", ny > DEAD); setKey("w", ny < -DEAD);
+                e.preventDefault();
+            });
+            ["pointerup", "pointercancel"].forEach(function (t) {
+                zMove.addEventListener(t, function (e) { if (e.pointerId === stickId) releaseStick(); });
+            });
+
+            // ----- Look area (right side): drag = mouse look, quick tap = click -----
+            var lookId = null, lx = 0, ly = 0, sx = 0, sy = 0, t0 = 0, moved = false;
+            zLook.addEventListener("pointerdown", function (e) {
+                if (lookId !== null) return;
+                lookId = e.pointerId; lx = sx = e.clientX; ly = sy = e.clientY;
+                t0 = Date.now(); moved = false;
+                zLook.setPointerCapture(e.pointerId);
+                e.preventDefault();
+            });
+            zLook.addEventListener("pointermove", function (e) {
+                if (e.pointerId !== lookId) return;
+                var dx = e.clientX - lx, dy = e.clientY - ly;
+                lx = e.clientX; ly = e.clientY;
+                if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) moved = true;
+                fireMouse("mousemove", e.clientX, e.clientY, dx * sens, dy * sens);
+                e.preventDefault();
+            });
+            function endLook(e, cancelled) {
+                if (e.pointerId !== lookId) return;
+                lookId = null;
+                if (!cancelled && !moved && Date.now() - t0 < 350) {
+                    fireMouse("mousemove", e.clientX, e.clientY, 0, 0);
+                    fireMouse("mousedown", e.clientX, e.clientY, 0, 0, 0, 1);
+                    fireMouse("mouseup", e.clientX, e.clientY, 0, 0, 0, 0);
+                    fireMouse("click", e.clientX, e.clientY, 0, 0, 0, 0);
+                }
+            }
+            zLook.addEventListener("pointerup", function (e) { endLook(e, false); });
+            zLook.addEventListener("pointercancel", function (e) { endLook(e, true); });
+
+            // ----- Buttons -----
+            function holdButton(id, key) {
+                var el = document.getElementById(id), pid = null;
+                el.addEventListener("pointerdown", function (e) {
+                    if (pid !== null) return;
+                    pid = e.pointerId; el.setPointerCapture(pid); el.classList.add("active");
+                    setKey(key, true); e.preventDefault();
+                });
+                ["pointerup", "pointercancel"].forEach(function (t) {
+                    el.addEventListener(t, function (e) {
+                        if (e.pointerId !== pid) return;
+                        pid = null; el.classList.remove("active"); setKey(key, false);
+                    });
+                });
+            }
+            holdButton("btn-jump", "jump");
+            holdButton("btn-run", "run");
+
+            document.getElementById("btn-esc").addEventListener("pointerdown", function (e) {
+                tapKey("esc"); e.preventDefault();
+            });
+            document.getElementById("btn-gear").addEventListener("pointerdown", function (e) {
+                document.getElementById("tsettings").classList.toggle("open"); e.preventDefault();
+            });
+            var fsBtn = document.getElementById("btn-fs");
+            var canFs = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+            if (!canFs) fsBtn.style.display = "none";
+            fsBtn.addEventListener("pointerdown", function (e) {
+                e.preventDefault();
+                var inFs = document.fullscreenElement || document.webkitFullscreenElement;
+                if (inFs) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+                var req = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+                var p = req.call(document.documentElement);
+                Promise.resolve(p).then(function () {
+                    if (screen.orientation && screen.orientation.lock) return screen.orientation.lock("landscape");
+                }).catch(function () {});
+            });
+
+            // Never leave a key stuck down if the page loses focus
+            window.addEventListener("blur", function () {
+                Object.keys(held).forEach(function (k) { setKey(k, false); });
+            });
+            ui.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        }
+        initTouchControls();
 
         function render() {
             // descarga = 0..90%, inicializacion de Unity = hasta 100%
@@ -153,7 +394,7 @@
                 productVersion: "1.0"
             };
 
-            if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+            if (touchMode) {
                 container.className = "unity-mobile";
                 config.devicePixelRatio = 1;
             } else {
@@ -174,6 +415,431 @@
                 loadingBar.style.display = "none";
                 canvas.style.display = "block";
                 window.fetch = origFetch;
+                if (touchMode) document.getElementById("touch-ui").classList.add("on");
+            }).catch(function (message) {
+                alert(message);
+            });
+        })();
+    </script>
+  </body>
+</html>
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Unity WebGL Player | gorilla tag web</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <link rel="stylesheet" href="TemplateData/style.css">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #231F20;
+        }
+        #unity-container {
+            width: 100%;
+            height: 100%;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+        /* La pantalla de carga es la del propio juego: logo + barra + porcentaje */
+        #unity-loading-bar { display: block; }
+        #unity-status {
+            margin-top: 14px;
+            width: 154px;
+            text-align: center;
+            color: #ddd;
+            font: 13px/1.3 arial, sans-serif;
+        }
+
+        /* ---------- Touch controls (only switched on for touch devices) ---------- */
+        #touch-ui {
+            display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+            z-index: 20; pointer-events: none;
+            -webkit-user-select: none; user-select: none;
+            -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+            font: bold 13px arial, sans-serif; color: #fff;
+        }
+        #touch-ui.on { display: block; }
+        #touch-ui, #touch-ui * { box-sizing: border-box; touch-action: none; }
+        .tz { position: absolute; top: 0; bottom: 0; pointer-events: auto; }
+        #tz-move { left: 0; width: 45%; }
+        #tz-look { right: 0; width: 55%; }
+
+        #stick-base {
+            position: absolute; width: 130px; height: 130px; margin: -65px 0 0 -65px;
+            border-radius: 50%; border: 2px solid rgba(255,255,255,.5);
+            background: rgba(255,255,255,.12); opacity: .35; pointer-events: none;
+        }
+        #stick-base.active { opacity: .85; }
+        #stick-knob {
+            position: absolute; left: 37px; top: 37px; width: 56px; height: 56px;
+            border-radius: 50%; background: rgba(255,255,255,.55);
+        }
+
+        .tbtn {
+            position: absolute; pointer-events: auto; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            border: 2px solid rgba(255,255,255,.55); background: rgba(255,255,255,.16);
+            text-shadow: 0 1px 2px rgba(0,0,0,.6);
+        }
+        .tbtn.active { background: rgba(255,255,255,.5); }
+        .tbtn.small { width: 44px; height: 44px; font-size: 12px; background: rgba(0,0,0,.35); }
+        #btn-jump { width: 84px; height: 84px; right: max(28px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); font-size: 15px; }
+        #btn-run  { width: 68px; height: 68px; right: calc(max(28px, env(safe-area-inset-right)) + 100px); bottom: max(48px, env(safe-area-inset-bottom)); }
+        #btn-esc  { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); }
+        #btn-fs   { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+        #btn-gear { top: max(12px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 54px); font-size: 20px; }
+
+        #tsettings {
+            display: none; position: absolute; pointer-events: auto; width: 230px;
+            top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+            right: max(12px, env(safe-area-inset-right));
+            padding: 12px; border-radius: 10px; background: rgba(0,0,0,.75);
+        }
+        #tsettings.open { display: block; }
+        #tsettings, #tsettings * { touch-action: manipulation; }
+        #tsettings input { width: 100%; margin-top: 10px; }
+
+        #rotate-hint {
+            display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30;
+            align-items: center; justify-content: center; text-align: center; padding: 24px;
+            background: rgba(0,0,0,.88); color: #fff; font: 18px/1.4 arial, sans-serif;
+        }
+        @media (orientation: portrait) { body.touch-mode #rotate-hint { display: flex; } }
+    </style>
+  </head>
+  <body>
+    <div id="unity-container" class="unity-desktop">
+      <canvas id="unity-canvas" width=960 height=600 tabindex="-1"></canvas>
+      <div id="unity-loading-bar">
+        <div id="unity-logo"></div>
+        <div id="unity-progress-bar-empty">
+          <div id="unity-progress-bar-full"></div>
+        </div>
+        <div id="unity-status">0%</div>
+      </div>
+    </div>
+    <div id="touch-ui">
+      <div class="tz" id="tz-move"><div id="stick-base"><div id="stick-knob"></div></div></div>
+      <div class="tz" id="tz-look"></div>
+      <div class="tbtn" id="btn-jump">JUMP</div>
+      <div class="tbtn" id="btn-run">RUN</div>
+      <div class="tbtn small" id="btn-esc">ESC</div>
+      <div class="tbtn small" id="btn-gear">&#9881;</div>
+      <div class="tbtn small" id="btn-fs">&#9974;</div>
+      <div id="tsettings">
+        <label>Look sensitivity<input type="range" id="sens" min="0.5" max="4" step="0.1" value="1.5"></label>
+      </div>
+    </div>
+    <div id="rotate-hint">Rotate your device to landscape to play</div>
+    <script src="Build/gtagwebR2.loader.js"></script>
+    <script>
+        // Todo se descarga de ESTE mismo sitio (carpeta Build/), nada de GitHub.
+        // Las 8 partes de datos + framework + wasm bajan en paralelo y una sola barra
+        // muestra el progreso real. Quedan guardados en cache para la proxima visita.
+        var BUILD = "Build/";
+        var DATA_PARTS = 8;
+        var CACHE_NAME = "gtag-local-v1";
+        var FILES = {
+            data:      { name: "gtagwebR2.data.unityweb",          size: 155816444 },
+            framework: { name: "gtagwebR2.framework.js.unityweb",  size: 87295 },
+            wasm:      { name: "gtagwebR2.wasm.unityweb",          size: 10795894 }
+        };
+        var TOTAL = FILES.data.size + FILES.framework.size + FILES.wasm.size;
+        var loaded = 0;
+        var unityP = 0;
+        var realFetch = window.fetch.bind(window); // el interceptor de abajo NO debe usarse para nuestras propias descargas
+
+        var progressBarFull = document.querySelector("#unity-progress-bar-full");
+        var statusEl = document.querySelector("#unity-status");
+        var loadingBar = document.querySelector("#unity-loading-bar");
+        var canvas = document.querySelector("#unity-canvas");
+        var container = document.querySelector("#unity-container");
+
+        // ---------- Touch controls ----------
+        // The game reads keyboard (WASD / Shift / Space / Esc) and mouse (look + click).
+        // On touch devices we turn finger input into those same DOM events on the canvas.
+        var touchMode = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+            (navigator.maxTouchPoints > 0 && window.matchMedia("(pointer: coarse)").matches);
+        if (touchMode) document.body.classList.add("touch-mode");
+
+        function initTouchControls() {
+            var ui = document.getElementById("touch-ui");
+            var base = document.getElementById("stick-base");
+            var knob = document.getElementById("stick-knob");
+            var zMove = document.getElementById("tz-move");
+            var zLook = document.getElementById("tz-look");
+            var sensEl = document.getElementById("sens");
+            var STICK_R = 65, DEAD = 0.3;
+            var sens = 1.5;
+            try { var s = parseFloat(localStorage.getItem("gtag-look-sens")); if (s >= 0.5 && s <= 4) sens = s; } catch (e) {}
+            sensEl.value = sens;
+            sensEl.addEventListener("input", function () {
+                sens = parseFloat(sensEl.value);
+                try { localStorage.setItem("gtag-look-sens", sens); } catch (e) {}
+            });
+
+            var KEYS = {
+                w: ["KeyW", "w", 87], a: ["KeyA", "a", 65], s: ["KeyS", "s", 83], d: ["KeyD", "d", 68],
+                jump: ["Space", " ", 32], run: ["ShiftLeft", "Shift", 16], esc: ["Escape", "Escape", 27]
+            };
+            var held = {};
+
+            function fireKey(type, k) {
+                var e = new KeyboardEvent(type, { bubbles: true, cancelable: true, code: k[0], key: k[1], keyCode: k[2], which: k[2] });
+                try {
+                    Object.defineProperty(e, "keyCode", { get: function () { return k[2]; } });
+                    Object.defineProperty(e, "which", { get: function () { return k[2]; } });
+                } catch (err) {}
+                canvas.dispatchEvent(e);
+            }
+            function setKey(name, down) {
+                if (!!held[name] === down) return;
+                held[name] = down;
+                fireKey(down ? "keydown" : "keyup", KEYS[name]);
+            }
+            function tapKey(name) { fireKey("keydown", KEYS[name]); fireKey("keyup", KEYS[name]); }
+
+            function fireMouse(type, x, y, dx, dy, button, buttons) {
+                var e = new MouseEvent(type, {
+                    bubbles: true, cancelable: true, view: window, clientX: x, clientY: y,
+                    screenX: x, screenY: y, button: button || 0, buttons: buttons || 0
+                });
+                try {
+                    Object.defineProperty(e, "movementX", { get: function () { return dx || 0; } });
+                    Object.defineProperty(e, "movementY", { get: function () { return dy || 0; } });
+                } catch (err) {}
+                canvas.dispatchEvent(e);
+            }
+
+            // ----- Movement stick (left side, appears where the thumb lands) -----
+            var stickId = null, ox = 0, oy = 0;
+            function idleStick() {
+                base.style.left = "95px";
+                base.style.top = (window.innerHeight - 95) + "px";
+                knob.style.transform = "translate(0,0)";
+                base.classList.remove("active");
+            }
+            function releaseStick() {
+                stickId = null;
+                ["w", "a", "s", "d"].forEach(function (k) { setKey(k, false); });
+                idleStick();
+            }
+            idleStick();
+            window.addEventListener("resize", function () { if (stickId === null) idleStick(); });
+            zMove.addEventListener("pointerdown", function (e) {
+                if (stickId !== null) return;
+                stickId = e.pointerId; ox = e.clientX; oy = e.clientY;
+                zMove.setPointerCapture(e.pointerId);
+                base.style.left = ox + "px"; base.style.top = oy + "px";
+                base.classList.add("active");
+                e.preventDefault();
+            });
+            zMove.addEventListener("pointermove", function (e) {
+                if (e.pointerId !== stickId) return;
+                var dx = e.clientX - ox, dy = e.clientY - oy;
+                var len = Math.sqrt(dx * dx + dy * dy);
+                if (len > STICK_R) { dx *= STICK_R / len; dy *= STICK_R / len; }
+                knob.style.transform = "translate(" + dx + "px," + dy + "px)";
+                var nx = dx / STICK_R, ny = dy / STICK_R;
+                setKey("d", nx > DEAD); setKey("a", nx < -DEAD);
+                setKey("s", ny > DEAD); setKey("w", ny < -DEAD);
+                e.preventDefault();
+            });
+            ["pointerup", "pointercancel"].forEach(function (t) {
+                zMove.addEventListener(t, function (e) { if (e.pointerId === stickId) releaseStick(); });
+            });
+
+            // ----- Look area (right side): drag = mouse look, quick tap = click -----
+            var lookId = null, lx = 0, ly = 0, sx = 0, sy = 0, t0 = 0, moved = false;
+            zLook.addEventListener("pointerdown", function (e) {
+                if (lookId !== null) return;
+                lookId = e.pointerId; lx = sx = e.clientX; ly = sy = e.clientY;
+                t0 = Date.now(); moved = false;
+                zLook.setPointerCapture(e.pointerId);
+                e.preventDefault();
+            });
+            zLook.addEventListener("pointermove", function (e) {
+                if (e.pointerId !== lookId) return;
+                var dx = e.clientX - lx, dy = e.clientY - ly;
+                lx = e.clientX; ly = e.clientY;
+                if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) moved = true;
+                fireMouse("mousemove", e.clientX, e.clientY, dx * sens, dy * sens);
+                e.preventDefault();
+            });
+            function endLook(e, cancelled) {
+                if (e.pointerId !== lookId) return;
+                lookId = null;
+                if (!cancelled && !moved && Date.now() - t0 < 350) {
+                    fireMouse("mousemove", e.clientX, e.clientY, 0, 0);
+                    fireMouse("mousedown", e.clientX, e.clientY, 0, 0, 0, 1);
+                    fireMouse("mouseup", e.clientX, e.clientY, 0, 0, 0, 0);
+                    fireMouse("click", e.clientX, e.clientY, 0, 0, 0, 0);
+                }
+            }
+            zLook.addEventListener("pointerup", function (e) { endLook(e, false); });
+            zLook.addEventListener("pointercancel", function (e) { endLook(e, true); });
+
+            // ----- Buttons -----
+            function holdButton(id, key) {
+                var el = document.getElementById(id), pid = null;
+                el.addEventListener("pointerdown", function (e) {
+                    if (pid !== null) return;
+                    pid = e.pointerId; el.setPointerCapture(pid); el.classList.add("active");
+                    setKey(key, true); e.preventDefault();
+                });
+                ["pointerup", "pointercancel"].forEach(function (t) {
+                    el.addEventListener(t, function (e) {
+                        if (e.pointerId !== pid) return;
+                        pid = null; el.classList.remove("active"); setKey(key, false);
+                    });
+                });
+            }
+            holdButton("btn-jump", "jump");
+            holdButton("btn-run", "run");
+
+            document.getElementById("btn-esc").addEventListener("pointerdown", function (e) {
+                tapKey("esc"); e.preventDefault();
+            });
+            document.getElementById("btn-gear").addEventListener("pointerdown", function (e) {
+                document.getElementById("tsettings").classList.toggle("open"); e.preventDefault();
+            });
+            var fsBtn = document.getElementById("btn-fs");
+            var canFs = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+            if (!canFs) fsBtn.style.display = "none";
+            fsBtn.addEventListener("pointerdown", function (e) {
+                e.preventDefault();
+                var inFs = document.fullscreenElement || document.webkitFullscreenElement;
+                if (inFs) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+                var req = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+                var p = req.call(document.documentElement);
+                Promise.resolve(p).then(function () {
+                    if (screen.orientation && screen.orientation.lock) return screen.orientation.lock("landscape");
+                }).catch(function () {});
+            });
+
+            // Never leave a key stuck down if the page loses focus
+            window.addEventListener("blur", function () {
+                Object.keys(held).forEach(function (k) { setKey(k, false); });
+            });
+            ui.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        }
+        initTouchControls();
+
+        function render() {
+            // descarga = 0..90%, inicializacion de Unity = hasta 100%
+            var p = Math.max(0.9 * Math.min(loaded / TOTAL, 1), unityP);
+            progressBarFull.style.width = (100 * p) + "%";
+            statusEl.textContent = (loaded < TOTAL)
+                ? Math.floor(p * 100) + "% · " + (loaded / 1048576).toFixed(0) + " / " + (TOTAL / 1048576).toFixed(0) + " MB"
+                : Math.floor(p * 100) + "%";
+        }
+
+        function openCache() {
+            return (window.caches ? caches.open(CACHE_NAME) : Promise.reject()).catch(function () { return null; });
+        }
+
+        async function getFile(url, cache) {
+            var resp = cache ? await cache.match(url) : null;
+            for (var attempt = 0; !resp; attempt++) {
+                try {
+                    var r = await realFetch(url);
+                    if (!r.ok) throw new Error(url + " -> HTTP " + r.status);
+                    if (cache) cache.put(url, r.clone()).catch(function () {});
+                    resp = r;
+                } catch (e) {
+                    if (attempt >= 2) throw e;
+                }
+            }
+            var reader = resp.body.getReader();
+            var chunks = [];
+            for (;;) {
+                var s = await reader.read();
+                if (s.done) break;
+                chunks.push(s.value);
+                loaded += s.value.length;
+                render();
+            }
+            return chunks;
+        }
+
+        async function loadBlob(key, cache) {
+            var f = FILES[key];
+            var urls = [];
+            if (key === "data") {
+                for (var i = 1; i <= DATA_PARTS; i++) urls.push(BUILD + f.name + ".part" + i);
+            } else {
+                urls.push(BUILD + f.name);
+            }
+            var parts = await Promise.all(urls.map(function (u) { return getFile(u, cache); }));
+            return new Blob(parts.reduce(function (a, b) { return a.concat(b); }, []), { type: "application/octet-stream" });
+        }
+
+        (async function () {
+            var cache = await openCache();
+            // Los 3 archivos empiezan a bajar YA, todos a la vez
+            var jobs = {
+                data: loadBlob("data", cache),
+                framework: loadBlob("framework", cache),
+                wasm: loadBlob("wasm", cache)
+            };
+            var byUrl = {};
+            byUrl[BUILD + FILES.data.name] = jobs.data;
+            byUrl[BUILD + FILES.framework.name] = jobs.framework;
+            byUrl[BUILD + FILES.wasm.name] = jobs.wasm;
+
+            // El loader de Unity pide estas URLs con fetch(); se las servimos desde nuestra descarga.
+            var origFetch = realFetch;
+            window.fetch = async function (input, init) {
+                var url = typeof input === "string" ? input : input.url;
+                var rel = url.replace(/^.*?(Build\/)/, "$1");
+                if (byUrl[rel]) {
+                    var blob = await byUrl[rel];
+                    return new Response(blob, { headers: { "Content-Length": String(blob.size) } });
+                }
+                return origFetch(input, init);
+            };
+
+            var config = {
+                dataUrl: BUILD + FILES.data.name,
+                frameworkUrl: BUILD + FILES.framework.name,
+                codeUrl: BUILD + FILES.wasm.name,
+                streamingAssetsUrl: "StreamingAssets",
+                companyName: "boolonx",
+                productName: "gorilla tag web",
+                productVersion: "1.0"
+            };
+
+            if (touchMode) {
+                container.className = "unity-mobile";
+                config.devicePixelRatio = 1;
+            } else {
+                var resizeCanvas = function () {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    canvas.style.width = window.innerWidth + "px";
+                    canvas.style.height = window.innerHeight + "px";
+                };
+                resizeCanvas();
+                window.addEventListener("resize", resizeCanvas);
+            }
+
+            createUnityInstance(canvas, config, function (progress) {
+                unityP = progress;
+                render();
+            }).then(function () {
+                loadingBar.style.display = "none";
+                canvas.style.display = "block";
+                window.fetch = origFetch;
+                if (touchMode) document.getElementById("touch-ui").classList.add("on");
             }).catch(function (message) {
                 alert(message);
             });
